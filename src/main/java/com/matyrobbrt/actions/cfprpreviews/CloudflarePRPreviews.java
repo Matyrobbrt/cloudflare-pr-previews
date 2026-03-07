@@ -28,8 +28,12 @@ import java.security.NoSuchAlgorithmException;
 import java.security.PrivateKey;
 import java.security.spec.InvalidKeySpecException;
 import java.security.spec.PKCS8EncodedKeySpec;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -43,10 +47,11 @@ public class CloudflarePRPreviews {
         }
         final long id = run.get("id").asLong();
 
-        final GHArtifact[] artifacts = GitHubAccessor.getArtifacts(api, GitHubVars.REPOSITORY.get(), id);
-        final JsonNode actualPayload = artifacts[0].download(firstEntry(input -> new ObjectMapper().readValue(input, JsonNode.class)));
+        final Map<String, GHArtifact> artifacts = Arrays.stream(GitHubAccessor.getArtifacts(api, GitHubVars.REPOSITORY.get(), id))
+                .collect(Collectors.toMap(GHArtifact::getName, Function.identity()));
+        final JsonNode actualPayload = getArtifact(artifacts, "payload").download(firstEntry(input -> new ObjectMapper().readValue(input, JsonNode.class)));
         final Path sitePath = Path.of("site-upload");
-        artifacts[1].download(input -> {
+        getArtifact(artifacts, "site").download(input -> {
             try (final ZipInputStream zis = new ZipInputStream(input)) {
                 ZipEntry entry;
                 while ((entry = zis.getNextEntry()) != null) {
@@ -225,5 +230,13 @@ public class CloudflarePRPreviews {
         try (final InputStream in = Files.newInputStream(Path.of(GitHubVars.EVENT_PATH.get()))) {
             return new ObjectMapper().readTree(in);
         }
+    }
+
+    private static GHArtifact getArtifact(Map<String, GHArtifact> map, String key) {
+        final GHArtifact artifact = map.get(key);
+        if (artifact == null) {
+            throw new IllegalArgumentException("Expected artifact with name '" + key + "' but found only " + map.keySet());
+        }
+        return artifact;
     }
 }
