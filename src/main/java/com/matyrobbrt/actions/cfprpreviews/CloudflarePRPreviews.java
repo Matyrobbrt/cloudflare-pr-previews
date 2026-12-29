@@ -22,7 +22,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.security.KeyFactory;
 import java.security.NoSuchAlgorithmException;
 import java.security.PrivateKey;
@@ -50,15 +52,17 @@ public class CloudflarePRPreviews {
         final Map<String, GHArtifact> artifacts = Arrays.stream(GitHubAccessor.getArtifacts(api, GitHubVars.REPOSITORY.get(), id))
                 .collect(Collectors.toMap(GHArtifact::getName, Function.identity()));
         final JsonNode actualPayload = getArtifact(artifacts, "payload").download(firstEntry(input -> new ObjectMapper().readValue(input, JsonNode.class)));
-        final Path sitePath = Path.of("site-upload");
+        final Path sitePath = Path.of("site-upload").toRealPath();
+        Files.createDirectories(sitePath);
         getArtifact(artifacts, "site").download(input -> {
             try (final ZipInputStream zis = new ZipInputStream(input)) {
                 ZipEntry entry;
                 while ((entry = zis.getNextEntry()) != null) {
                     if (!entry.isDirectory()) {
-                        final Path fp = sitePath.resolve(entry.getName());
+                        final Path fp = resolveArchiveEntry(sitePath, entry.getName());
                         createDirs(fp);
-                        try (final OutputStream os = Files.newOutputStream(fp)) {
+                        try (final OutputStream os = Files.newOutputStream(fp, StandardOpenOption.CREATE,
+                                StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
                             zis.transferTo(os);
                         }
                     }
@@ -194,6 +198,14 @@ public class CloudflarePRPreviews {
         if (Files.notExists(parent)) {
             Files.createDirectories(parent);
         }
+    }
+
+    private static Path resolveArchiveEntry(Path root, String entryName) throws IOException {
+        final Path path = root.resolve(entryName).toRealPath();
+        if (!path.startsWith(root) || path.equals(root)) {
+            throw new IOException("ZIP entry escapes the extraction directory: " + entryName);
+        }
+        return path;
     }
 
     private static <Z> InputStreamFunction<Z> firstEntry(InputStreamFunction<Z> fun) {
